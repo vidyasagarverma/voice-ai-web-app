@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.wav
+*.mp3
+*.webm
+
+env/
+venv/
+.venv/
+
+.cache/
+huggingface/

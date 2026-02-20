@@ -1,0 +1,148 @@
+<!-- index.html (FULL CODE)
+Served at http://127.0.0.1:8000/
+Records mic audio and POSTs to /ask
+Displays: transcript, answer, generated image, plays TTS audio
+-->
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Voice Q&A + AI Image</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px; }
+    button { padding: 10px 14px; margin-right: 10px; }
+    #status { margin-top: 12px; color: #444; }
+    .box { margin-top: 16px; padding: 12px; border: 1px solid #ddd; border-radius: 8px; }
+    pre { white-space: pre-wrap; word-wrap: break-word; margin: 0; }
+    img { max-width: 360px; border-radius: 12px; display: none; }
+  </style>
+</head>
+<body>
+  <h2>Voice Q&A + AI Image</h2>
+
+  <button id="start">Start Recording</button>
+  <button id="stop" disabled>Stop</button>
+  <div id="status"></div>
+
+  <div class="box">
+    <div><b>Transcript</b></div>
+    <pre id="transcript"></pre>
+  </div>
+
+  <div class="box">
+    <div><b>Answer</b></div>
+    <pre id="answer"></pre>
+  </div>
+
+  <div class="box">
+    <div><b>Generated Image</b></div>
+    <img id="genimg" />
+    <div id="imgnote" style="margin-top:8px;color:#666;"></div>
+  </div>
+
+  <div class="box">
+    <div><b>Answer Audio</b></div>
+    <audio id="player" controls></audio>
+  </div>
+
+  <script>
+    let recorder, chunks = [];
+    const startBtn = document.getElementById("start");
+    const stopBtn  = document.getElementById("stop");
+    const statusEl = document.getElementById("status");
+    const transcriptEl = document.getElementById("transcript");
+    const answerEl = document.getElementById("answer");
+    const player = document.getElementById("player");
+    const genimg = document.getElementById("genimg");
+    const imgnote = document.getElementById("imgnote");
+
+    function setStatus(msg) { statusEl.textContent = msg; }
+
+    function hexToBytes(hex) {
+      const bytes = new Uint8Array(hex.length / 2);
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+      }
+      return bytes;
+    }
+
+    startBtn.onclick = async () => {
+      transcriptEl.textContent = "";
+      answerEl.textContent = "";
+      player.src = "";
+      genimg.style.display = "none";
+      genimg.src = "";
+      imgnote.textContent = "";
+
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      chunks = [];
+
+      recorder.ondataavailable = e => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        try {
+          setStatus("Uploading audio...");
+
+          const blob = new Blob(chunks, { type: "audio/webm" });
+          const form = new FormData();
+          form.append("audio", blob, "audio.webm");
+
+          const res = await fetch("/ask", { method: "POST", body: form });
+          const text = await res.text();
+
+          if (!res.ok) {
+            setStatus("Error: " + text.slice(0, 260));
+            console.error("Server error:", text);
+            return;
+          }
+
+          const data = JSON.parse(text);
+
+          transcriptEl.textContent = data.transcript || "";
+          answerEl.textContent = data.answer || "";
+
+          // Audio
+          if (data.audio_mp3_hex) {
+            const bytes = hexToBytes(data.audio_mp3_hex);
+            const mp3Blob = new Blob([bytes], { type: "audio/mpeg" });
+            const url = URL.createObjectURL(mp3Blob);
+            player.src = url;
+            await player.play();
+          }
+
+          // Image
+          if (data.image_png_base64) {
+            genimg.src = "data:image/png;base64," + data.image_png_base64;
+            genimg.style.display = "block";
+            imgnote.textContent = "";
+          } else {
+            genimg.style.display = "none";
+            imgnote.textContent = "Image not generated (likely no CUDA GPU or image model failed).";
+          }
+
+          setStatus("Done.");
+        } catch (err) {
+          console.error(err);
+          setStatus("Failed: " + err);
+        }
+      };
+
+      recorder.start();
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      setStatus("Recording...");
+    };
+
+    stopBtn.onclick = () => {
+      recorder.stop();
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      setStatus("Processing...");
+    };
+  </script>
+</body>
+</html>
